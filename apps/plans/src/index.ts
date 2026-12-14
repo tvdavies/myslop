@@ -1111,7 +1111,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
 
-    if (url.pathname === "/dashboard" || url.pathname === "/dashboard/" || url.pathname === "/setup") {
+    if (url.pathname === "/dashboard" || url.pathname === "/dashboard/" || url.pathname === "/setup" || url.pathname === "/shoo/callback") {
       return new Response(dashboardHtml as unknown as string, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
       });

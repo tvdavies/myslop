@@ -5,7 +5,7 @@ import { isSafeInternalDashboardRoute, safeExternalAppReturn } from "@/lib/routi
 import type { MeResponse, TokenCreationResponse } from "@/types/api";
 
 const SHOO = "https://shoo.dev";
-const OAUTH_REDIRECT = `${location.origin}/`;
+const OAUTH_REDIRECT = `${location.origin}/shoo/callback`;
 
 interface SetupToken {
   name: string;

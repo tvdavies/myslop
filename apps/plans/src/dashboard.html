@@ -309,8 +309,7 @@
 (() => {
   const SHOO = "https://shoo.dev";
   const ORIGIN = location.origin;
-  const MODE = location.pathname === "/setup" ? "setup" : "dash";
-  const REDIRECT_URI = ORIGIN + (MODE === "setup" ? "/setup" : "/dashboard");
+  const REDIRECT_URI = ORIGIN + "/shoo/callback";
   const $ = (id) => document.getElementById(id);
 
   // --- helpers ---
@@ -373,7 +372,7 @@
   async function signIn() {
     const verifier = randStr(64);
     const state = randStr(32);
-    sessionStorage.setItem("shoo_pkce", JSON.stringify({ verifier, state, t: Date.now() }));
+    sessionStorage.setItem("shoo_pkce", JSON.stringify({ verifier, state, path: location.pathname, t: Date.now() }));
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     const u = new URL("/authorize", SHOO);
     u.searchParams.set("client_id", "origin:" + ORIGIN);
@@ -389,10 +388,7 @@
     const code = params.get("code");
     const state = params.get("state");
     if (!code || !state) return false;
-    params.delete("code");
-    params.delete("state");
-    const qs = params.toString();
-    history.replaceState({}, "", location.pathname + (qs ? "?" + qs : ""));
+    history.replaceState({}, "", "/dashboard");
     let pkce = null;
     try { pkce = JSON.parse(sessionStorage.getItem("shoo_pkce")); } catch {}
     sessionStorage.removeItem("shoo_pkce");
@@ -400,6 +396,7 @@
       toast("Sign-in expired, try again", true);
       return false;
     }
+    if (pkce.path === "/setup") history.replaceState({}, "", "/setup");
     const res = await fetch(new URL("/token", SHOO), {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -419,7 +416,11 @@
       body: JSON.stringify({ id_token: tok.id_token }),
     });
     if (!sess.ok) { toast("Session creation failed", true); return false; }
-    return true;
+    if (/^\/p\/[a-f0-9]{10}$/.test(pkce.path)) {
+      location.replace(pkce.path + (pkce.search || ""));
+      return true;
+    }
+    return false;
   }
 
   // --- plans ---
@@ -590,13 +591,13 @@
 
   async function boot() {
     try {
-      await handleCallback();
+      if (await handleCallback()) return;
     } catch (err) {
       toast("Sign-in failed: " + err.message, true);
     }
     try {
       const { user } = await api("/api/me");
-      if (MODE === "setup") { await runSetupMode(); return; }
+      if (location.pathname === "/setup") { await runSetupMode(); return; }
       $("user-name").textContent = user.name || user.email || user.id.slice(0, 12);
       if (user.picture) { $("user-pic").src = user.picture; $("user-pic").hidden = false; }
       show("view-app");
@@ -605,14 +606,14 @@
       if (!err.unauthorized) { toast(err.message, true); show("view-signin"); return; }
       // Setup mode: jump straight into sign-in once, so the user lands on
       // the token page with as few clicks as possible.
-      if (MODE === "setup" && !sessionStorage.getItem("setup_auth_tried")) {
+      if (location.pathname === "/setup" && !sessionStorage.getItem("setup_auth_tried")) {
         sessionStorage.setItem("setup_auth_tried", "1");
         const name = new URLSearchParams(location.search).get("name");
         if (name) sessionStorage.setItem("setup_name", name);
         await signIn();
         return;
       }
-      if (MODE === "setup") $("signin-sub").textContent = "Sign in to create your API token.";
+      if (location.pathname === "/setup") $("signin-sub").textContent = "Sign in to create your API token.";
       show("view-signin");
     }
   }
