@@ -788,3 +788,11 @@ describe("viewer API and pages", () => {
     expect(res.status).toBe(403);
   });
 });
+
+test("serves the dashboard at Shoo's fixed callback path", async () => {
+  const request = new Request("https://plans.myslop.app/shoo/callback?code=test&state=test");
+  const response = await worker.fetch(request as never, {} as never, {} as never) as unknown as Response;
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  expect(response.headers.get("cache-control")).toContain("no-store");
+});

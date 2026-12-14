@@ -415,7 +415,7 @@
   const SHOO = "https://shoo.dev";
   const ORIGIN = location.origin;
   const PLAN_ID = location.pathname.split("/")[2];
-  const REDIRECT_URI = ORIGIN + location.pathname;
+  const REDIRECT_URI = ORIGIN + "/shoo/callback";
   const POLL_MS = 7000;
   const $ = (id) => document.getElementById(id);
 
@@ -520,7 +520,7 @@
   async function signIn() {
     const verifier = randStr(64);
     const stateStr = randStr(32);
-    sessionStorage.setItem("shoo_pkce", JSON.stringify({ verifier, state: stateStr, t: Date.now() }));
+    sessionStorage.setItem("shoo_pkce", JSON.stringify({ verifier, state: stateStr, path: location.pathname, search: location.search, t: Date.now() }));
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     const u = new URL("/authorize", SHOO);
     u.searchParams.set("client_id", "origin:" + ORIGIN);
@@ -531,44 +531,6 @@
     u.searchParams.set("pii", "true");
     location.assign(u);
   }
-  async function handleCallback() {
-    const params = new URLSearchParams(location.search);
-    const code = params.get("code");
-    const stateStr = params.get("state");
-    if (!code || !stateStr) return false;
-    params.delete("code");
-    params.delete("state");
-    const qs = params.toString();
-    history.replaceState({}, "", location.pathname + (qs ? "?" + qs : ""));
-    let pkce = null;
-    try { pkce = JSON.parse(sessionStorage.getItem("shoo_pkce")); } catch {}
-    sessionStorage.removeItem("shoo_pkce");
-    if (!pkce || pkce.state !== stateStr || Date.now() - pkce.t > 10 * 60 * 1000) {
-      toast("Sign-in expired, try again", true);
-      return false;
-    }
-    const res = await fetch(new URL("/token", SHOO), {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        client_id: "origin:" + ORIGIN,
-        redirect_uri: REDIRECT_URI,
-        code,
-        code_verifier: pkce.verifier,
-      }),
-    });
-    if (!res.ok) { toast("Token exchange failed", true); return false; }
-    const tok = await res.json();
-    const sess = await fetch("/api/session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id_token: tok.id_token }),
-    });
-    if (!sess.ok) { toast("Session creation failed", true); return false; }
-    return true;
-  }
-
   // --- rendering ---
   const STATUS_LABEL = { open: "Open", approved: "Approved", changes_requested: "Changes requested" };
 
@@ -948,11 +910,6 @@
 
   async function boot() {
     if (!/^[a-f0-9]{10}$/.test(PLAN_ID || "")) { show("view-missing"); return; }
-    try {
-      await handleCallback();
-    } catch (err) {
-      toast("Sign-in failed: " + err.message, true);
-    }
     try {
       me = (await api("/api/me")).user;
       $("user-name").textContent = me.name || me.email || me.id.slice(0, 12);

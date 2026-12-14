@@ -641,7 +641,7 @@ export default {
 
     // /setup is the same SPA in token-setup mode: it signs the user in and
     // auto-mints a token named from ?name=, shown on a clean copy page.
-    if (url.pathname === "/dashboard" || url.pathname === "/dashboard/" || url.pathname === "/setup") {
+    if (url.pathname === "/dashboard" || url.pathname === "/dashboard/" || url.pathname === "/setup" || url.pathname === "/shoo/callback") {
       return new Response(dashboardHtml as unknown as string, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
       });

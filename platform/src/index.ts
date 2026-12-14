@@ -1955,7 +1955,7 @@ export default {
     }
     const dashboardAsset = dashboardAssets.get(url.pathname);
     if (dashboardAsset) return serveDashboardAsset(req, dashboardAsset);
-    if (isDashboardPath(url.pathname)) {
+    if (url.pathname === "/shoo/callback" || isDashboardPath(url.pathname)) {
       return new Response(dashboardHtml as unknown as string, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     return new Response("not found\n", { status: 404 });
