@@ -196,3 +196,11 @@ Apps have a Public, Team, or Restricted audience and one effective role per pers
 - Outbound `fetch()` is denied by default. Declare exact hostnames in `capabilities.network`; the platform outbound Worker enforces the allowlist.
 - Logs and scheduled jobs are not exposed in the control-plane UI yet.
 - Database migrations are forward-only; rollback changes code/assets, not database state.
+
+## Reserved inbound mail
+
+The platform handles the exact envelope recipient `sal@myslop.app` before selecting an app or writing the shared spool. The route rejects mail until the private Durable Object and a separate 32-byte random secret (`SAL_MAIL_KEY`, lowercase hex) are configured. Never give that secret to an app. Keep the platform on Email Routing and reserve the name on rollback. Check for conflicting routing rules before activation. Historical mail is neither imported nor deleted.
+
+The Worker ignores apparent sender identity. It drops noise, oversized mail (over 128 KiB) and ambiguous references. It retains only one distinct LLE issue identifier from the subject or first 8,192 text characters, with timing and retry state. Attachments are never opened as leads. No mail content goes to a model or the disposable storage layer.
+
+Sal connects to `wss://myslop.cloud/__sal/mail` with a fresh HMAC-SHA256 subscription. The object rejects old subscription timestamps and signs each event for its session. It holds up to 32 distinct issue keys per rolling day, counts up to eight connected attempts with exponential backoff from 15 seconds and expires records after 24 hours. An exact `Sal delivery test` subject sends a fixed timing marker once per five minutes. No replies are sent.

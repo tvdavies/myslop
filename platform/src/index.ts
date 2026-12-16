@@ -1,4 +1,6 @@
 import dashboardHtml from "./dashboard.html";
+import { mailSubscription } from "./private-mail";
+export { PrivateMail } from "./private-mail";
 import {
   DASHBOARD_CSS,
   DASHBOARD_CSS_ETAG,
@@ -1915,6 +1917,7 @@ function withSecurityHeaders(response: Response, preserveCookies = false): Respo
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (url.hostname === PLATFORM_HOST && url.pathname === "/__sal/mail") return mailSubscription(req, env);
     const localPlatform = url.hostname === "localhost" || url.hostname === "127.0.0.1";
     if (PASSTHROUGH_HOSTS.has(url.hostname)) return fetch(req);
     if (url.hostname === PLATFORM_APEX_HOST || url.hostname === "www.myslop.app") {

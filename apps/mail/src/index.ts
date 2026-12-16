@@ -269,7 +269,7 @@ function bearer(req: Request): string {
 
 // Local parts are agent-generated; keep the keyspace boring and safe.
 function validInbox(name: string): boolean {
-  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name);
+  return name !== "sal" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name);
 }
 
 function randomInt(n: number): number {
@@ -302,6 +302,7 @@ async function ownInbox(
   userId: string,
   opts: { explicit?: boolean; note?: string; leaseHours?: number } = {},
 ): Promise<OwnResult> {
+  if (!validInbox(name)) return { ok: false, status: 403 };
   const now = Date.now();
   const existing = await env.DB.prepare(
     "SELECT user_id, claimed FROM inboxes WHERE name = ?",
@@ -492,7 +493,7 @@ async function handleApi(req: Request, env: Env, url: URL, ctx: ExecutionContext
       .bind(user.id)
       .all<Row>();
     const addresses = await Promise.all(
-      (results as Row[]).map(async (r) => {
+      (results as Row[]).filter(r => validInbox(r.name)).map(async (r) => {
         const msgs = await listInbox(env, r.name);
         return {
           name: r.name,
@@ -633,7 +634,7 @@ async function handleAgentApi(req: Request, env: Env, url: URL, ctx: ExecutionCo
       .all();
     const claims = (
       results as { name: string; note: string; claimed: number; created_at: number; lease_expires_at: number | null }[]
-    ).map((r) => ({
+    ).filter(r => validInbox(r.name)).map((r) => ({
       name: r.name,
       address: `${r.name}@${MAIL_DOMAIN}`,
       note: r.note,
@@ -854,6 +855,7 @@ export class InboxHub {
     }
 
     if (url.pathname === "/subscribe") {
+      if (!validInbox(url.searchParams.get("name") ?? "")) return new Response(null, { status: 404 });
       return this.subscribe(request, url.searchParams.get("name") ?? "");
     }
 

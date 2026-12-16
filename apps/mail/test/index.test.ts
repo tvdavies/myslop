@@ -29,6 +29,16 @@ async function signedRequest(path: string, body: string, secret: string, headers
   });
 }
 
+test("even signed internal delivery cannot put private mail into a disposable inbox", async () => {
+  const secret = "synthetic";
+  const request = await signedRequest("/__email", "Subject: test\r\n\r\n", secret, {
+    "x-myslop-delivery-id": "old-delivery", "x-myslop-mail-from": "owner@example.invalid",
+    "x-myslop-rcpt-to": "SAL@myslop.app",
+  });
+  const response = await worker.fetch(request as never, { MYSLOP_INTERNAL_SECRET: secret } as never, context([]));
+  expect(response.status).toBe(422);
+});
+
 function identityDatabase(beforeUserInsert?: (db: Database) => void) {
   const db = new Database(":memory:");
   db.exec(`
