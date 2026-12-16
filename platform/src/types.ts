@@ -13,6 +13,8 @@ export interface Env {
   CONTROL_DB: D1Database;
   ASSETS: R2Bucket;
   MAIL_SPOOL: R2Bucket;
+  PRIVATE_MAIL?: DurableObjectNamespace;
+  SAL_MAIL_KEY?: string;
   DISPATCHER: Dispatcher;
   INTERNAL_DISPATCH_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;

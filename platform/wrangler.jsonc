@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-01",
   "workers_dev": false,
+  "durable_objects": {
+    "bindings": [{ "name": "PRIVATE_MAIL", "class_name": "PrivateMail" }]
+  },
+  "migrations": [{ "tag": "private-mail-v1", "new_sqlite_classes": ["PrivateMail"] }],
   "routes": [
     {
       "pattern": "myslop.cloud",

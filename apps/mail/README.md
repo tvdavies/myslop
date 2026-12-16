@@ -1,12 +1,12 @@
 # myslop-mail
 
-Disposable email at **https://mail.myslop.app** — the `mail` app on the Myslop platform, backed by the adopted `myslop-mail` R2 bucket (raw messages) and D1 database (users, API tokens, inbox ownership). Any address `<name>@myslop.app` receives mail via a catch-all; the API lets you wait for and read it.
+Disposable email at **https://mail.myslop.app** uses the Myslop platform, R2 for messages and D1 for ownership. The catch-all accepts disposable names except the reserved name `sal`. The app rejects that recipient on direct and internal delivery, even during rollback. A previous lease grants no access.
 
 Sign in at **https://mail.myslop.app/dashboard** ([shoo.dev](https://shoo.dev)) to mint API tokens, claim addresses, and read mail.
 
 ## Ownership & lease model
 
-Mail delivery is a global catch-all — anyone can send to any `@myslop.app` address. **Reading** is per-user: the first account to read or claim a name owns it, and other accounts get `403`. So your OTPs and magic links stay private. Ownership rows live in D1.
+The first account to read or claim a disposable name owns it. Other accounts get `403`. Ownership rows live in D1.
 
 Two tiers:
 

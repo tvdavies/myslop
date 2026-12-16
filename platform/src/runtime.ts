@@ -1,4 +1,5 @@
 import { nextCronRun } from "./cron";
+import { routePrivateMail, temporaryRecipient } from "./private-mail";
 import { randomHex, sha256Hex } from "./core";
 import { deriveAppInternalSecret, signInternalRequest } from "./internal";
 import { parseResolvedManifest } from "./manifest";
@@ -176,6 +177,12 @@ function emailBackoff(attempts: number): number {
 }
 
 async function deliverEmail(env: Env, row: EmailRow, now: number): Promise<"delivered" | "rejected" | "retrying" | "dead"> {
+  // Never replay old private or ambiguous envelopes into a tenant, even after a cutover.
+  if (!temporaryRecipient(row.recipient)) {
+    await env.CONTROL_DB.prepare("UPDATE email_deliveries SET status='rejected',updated_at=? WHERE id=?")
+      .bind(now, row.id).run();
+    return "rejected";
+  }
   await env.CONTROL_DB.prepare("UPDATE email_deliveries SET app_id=? WHERE id=? AND app_id IS NULL").bind(row.app_id, row.id).run();
   const object = await env.MAIL_SPOOL.get(row.spool_key);
   if (!object) throw new Error("email spool object is missing");
@@ -220,6 +227,7 @@ async function emailApp(env: Env): Promise<EmailRow | null> {
 }
 
 export async function acceptEmail(message: ForwardableEmailMessage, env: Env): Promise<"delivered" | "rejected" | "spooled"> {
+  if (!temporaryRecipient(message.to)) return routePrivateMail(message, env);
   const app = await emailApp(env);
   const id = crypto.randomUUID();
   const spoolKey = `pending/${id}.eml`;
