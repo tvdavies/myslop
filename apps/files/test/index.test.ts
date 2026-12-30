@@ -315,6 +315,38 @@ describe("platform identity", () => {
   function put(path: string, body = "version 2") {
     return new Request(`https://files.myslop.app/${path}`, { method: "PUT", headers: IDENTITY_HEADERS, body });
   }
+  test("binds multipart uploads to the destination and publishes only on completion", async () => {
+    const { env, db } = replaceEnv();
+    const parts = [{ partNumber: 1, etag: "part" }];
+    const bucket = {
+      createMultipartUpload: async () => ({ uploadId: "upload" }),
+      resumeMultipartUpload: () => ({
+        uploadPart: async () => parts[0],
+        complete: async (received: unknown) => {
+          expect(received).toEqual(parts);
+          return { size: 12, httpMetadata: { contentType: "text/plain" } };
+        },
+      }),
+    };
+    for (const path of ["new.txt", "0123456789/report.html"]) {
+      let session = "";
+      const send = (action: string, body = "", target = path) => worker.fetch(new Request(
+        `https://files.myslop.app/${target}?multipart=${action}`, {
+          method: "POST", body, headers: { ...IDENTITY_HEADERS, "X-Upload-Session": session,
+            "Content-Length": String(body.length) },
+        }) as never, { ...env, FILES: bucket, EVENTS_SECRET: "test" } as never, context());
+      session = await (await send("start")).text();
+      expect((await send("part&part=1", "data", "other.txt")).status).toBe(403);
+      expect((await send("part&part=81", "data")).status).toBe(400);
+      expect(await (await send("part&part=1", "data")).json() as unknown).toEqual(parts[0]);
+      expect((await send("complete", "[]")).status).toBe(400);
+      const result = await send("complete", JSON.stringify(parts));
+      expect(result.status).toBe(path === "new.txt" ? 201 : 200);
+      const key = new URL(await result.text()).pathname.slice(1);
+      expect(db.query("SELECT size FROM files WHERE key = ?").get(key)).toEqual({ size: 12 });
+    }
+  });
+
 
   test("replaces the owner's file in place and keeps its URL", async () => {
     const { db, puts, env } = replaceEnv();
