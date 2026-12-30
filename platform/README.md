@@ -152,6 +152,19 @@ myslop-apps prune hello --confirm hello
 myslop-apps destroy hello --confirm hello
 ```
 
+### Freeing deployment slots
+
+Manual app owners can preview and permanently remove old versions while the app stays online.
+
+```sh
+myslop-apps prune-versions hello --keep 1 --dry-run
+myslop-apps prune-versions hello --keep 1 --confirm hello
+```
+
+The quota is 100 successful or pending deployments. By default the newest 10 successful versions stay. The live version, pending versions and highest version number always stay, even after rollback or a failed deploy. Workers with Durable Object storage are skipped and reported. Deleted versions cannot be rolled back to. The app database, migration history, file bucket and schedules stay intact. The separate `prune` command removes unused storage.
+
+`POST /api/apps/:id/deployments/prune` accepts `{"confirm":"hello","keep":1,"dryRun":false}`. A dry run needs no confirmation and returns the entire plan in `deleted` and `retained`. The CLI repeats bounded deletion batches while `remaining` is positive and versions are being removed. Check `failed` for individual errors. Once cleanup starts, the version is marked failed so it cannot receive traffic through rollback if cleanup stops halfway. Rerunning the command retries incomplete deletions.
+
 The raw installable skill is served at `https://myslop.cloud/skill.md`. It is also included with the Files and Mail skills in the public [Myslop Skills registry](https://github.com/tvdavies/myslop-skills):
 
 ```sh
