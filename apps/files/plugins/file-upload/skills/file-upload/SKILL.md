@@ -45,6 +45,13 @@ mail, plans) — no per-app setup.
 
 ## Upload
 
+For files over 100 MB use Node 18+ and the multipart uploader (5 GiB maximum).
+Run `node scripts/upload.mjs FILE [visibility] [existing-URL]` from the plugin directory.
+If installed without scripts, download it from https://files.myslop.app/upload.mjs.
+Use an empty visibility argument to preserve visibility on replacement.
+
+For smaller files a single PUT also works.
+
 ```sh
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 TOKEN="${MYSLOP_APPS_TOKEN:-$(cat "$cfg/myslop-apps/token" 2>/dev/null || cat "$cfg/myslop-files/token")}"

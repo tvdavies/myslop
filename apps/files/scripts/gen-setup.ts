@@ -18,3 +18,7 @@ const skillIn = new URL("../src/skill.md", import.meta.url);
 const skillOut = new URL("../plugins/file-upload/skills/file-upload/SKILL.md", import.meta.url);
 await Bun.write(skillOut, await Bun.file(skillIn).text());
 console.log("mirrored src/skill.md -> plugins/file-upload/skills/file-upload/SKILL.md");
+
+const uploader = new URL("../plugins/file-upload/skills/file-upload/scripts/upload.mjs", import.meta.url);
+await Bun.write(setupOut, (await Bun.file(setupOut).text()) +
+  `export const uploadScript = ${JSON.stringify(await Bun.file(uploader).text())};\n`);

@@ -1,7 +1,7 @@
 import dashboardHtml from "./dashboard.html";
 import skillMd from "./skill.md";
 import skillHtmlTemplate from "./skill.html";
-import setupShB64 from "./setup-sh.generated";
+import setupShB64, { uploadScript } from "./setup-sh.generated";
 import { platformIdentity, resolvePlatformUser } from "../../../platform/src/app-identity";
 import { PLATFORM_ORIGIN } from "../../../platform/src/domains";
 
@@ -647,6 +647,10 @@ export default {
       });
     }
 
+    if (url.pathname === "/upload.mjs" && req.method === "GET") {
+      return new Response(uploadScript, { headers: { "content-type": "text/javascript" } });
+    }
+
     if (url.pathname === "/setup.sh") {
       return new Response(setupSh, {
         headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "public, max-age=300" },
@@ -705,7 +709,7 @@ export default {
 
     // Direct upload: per-user API token minted at /dashboard, via
     // Authorization: Bearer or X-Upload-Token.
-    if (req.method === "PUT") {
+    if (req.method === "PUT" || (req.method === "POST" && url.searchParams.has("multipart"))) {
       const bearer = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
       const candidate = bearer || req.headers.get("X-Upload-Token") || "";
 
@@ -720,27 +724,77 @@ export default {
         return new Response("visibility must be private, protected or public\n", { status: 400 });
       }
 
-      // Replace in place: PUT to an existing upload's own URL overwrites it,
-      // so links already shared show the new version. Owner only; a key that
-      // is unknown or someone else's is a 404, never a new file.
-      if (UPLOAD_KEY.test(key)) {
+      const replacing = UPLOAD_KEY.test(key);
+      let objectKey = replacing ? key : crypto.randomUUID().replaceAll("-", "").slice(0, 10) + "/" + filename;
+      const options = { customMetadata: { managed: "true" }, httpMetadata: { contentType: uploadContentType(req, filename) } };
+      let write = () => env.FILES.put(objectKey, req.body, options);
+      let previous: Visibility | undefined;
+      if (replacing) {
         const existing = await env.DB.prepare("SELECT user_id, visibility FROM files WHERE key = ?")
           .bind(key)
           .first<{ user_id: string; visibility: Visibility }>();
         if (!existing || existing.user_id !== owner.userId) {
           return new Response("not found\n", { status: 404 });
         }
+        previous = existing.visibility;
+      }
+
+      if (req.method === "POST") {
+        const action = url.searchParams.get("multipart");
+        const secret = await crypto.subtle.importKey("raw", enc.encode(env.EVENTS_SECRET),
+          { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+        // Bind R2's opaque ID to this owner, target and visibility across requests.
+        const message = (session: string) =>
+          enc.encode(JSON.stringify(["files-multipart", owner.userId, key, visibility, session]));
+        if (action === "start") {
+          const upload = await env.FILES.createMultipartUpload(objectKey, options);
+          const session = b64url(enc.encode(JSON.stringify([objectKey, upload.uploadId])));
+          const signature = await crypto.subtle.sign("HMAC", secret, message(session));
+          return new Response(session + "." + b64url(new Uint8Array(signature)));
+        }
+        const [session, signature] = (req.headers.get("X-Upload-Session") ?? "").split(".");
+        const invalid = () => new Response("invalid upload session", { status: 403 });
+        if (!session || !signature || !/^[\w-]+$/.test(signature) || signature.length !== 43 ||
+            !await crypto.subtle.verify("HMAC", secret, unb64url(signature) as BufferSource, message(session))) {
+          return invalid();
+        }
+        const [target, uploadId] = JSON.parse(dec.decode(unb64url(session)));
+        objectKey = target;
+        const upload = env.FILES.resumeMultipartUpload(objectKey, uploadId);
+        if (action === "abort") {
+          await upload.abort();
+          return new Response(null, { status: 204 });
+        }
+        // 80 parts of at most 64 MiB each = 5 GiB.
+        if (action === "part") {
+          const number = Number(url.searchParams.get("part"));
+          const size = Number(req.headers.get("content-length"));
+          if (!Number.isInteger(number) || number < 1 || number > 80 || !req.body ||
+              size <= 0 || size > 64 * 1024 ** 2) return new Response("invalid part", { status: 400 });
+          const { partNumber, etag } = await upload.uploadPart(number, req.body);
+          return json({ partNumber, etag });
+        }
+        if (action !== "complete" || Number(req.headers.get("content-length") ?? Infinity) > 32768) {
+          return new Response("invalid multipart request", { status: 400 });
+        }
+        const parts = await req.json<R2UploadedPart[]>().catch(() => null);
+        if (!Array.isArray(parts) || !parts.length || parts.length > 80 ||
+            parts.some((p, i) => p?.partNumber !== i + 1 || typeof p.etag !== "string")) {
+          return new Response("invalid part list", { status: 400 });
+        }
+        write = () => upload.complete(parts);
+      }
+
+      if (previous) {
         // Tightening visibility takes effect before the new bytes land, so
         // they are never served under the old, looser setting. Loosening
         // waits until after.
-        if (visibility && RESTRICTIVENESS[visibility] > RESTRICTIVENESS[existing.visibility]) {
+        if (visibility && RESTRICTIVENESS[visibility] > RESTRICTIVENESS[previous]) {
           await env.DB.prepare("UPDATE files SET visibility = ?, private = 1 WHERE key = ?")
             .bind(visibility, key)
             .run();
         }
-        const replaced = await env.FILES.put(key, req.body, {
-          httpMetadata: { contentType: uploadContentType(req, filename) },
-        });
+        const replaced = await write();
         const updated = await env.DB.prepare(
           `UPDATE files SET size = ?1, content_type = ?2, visibility = COALESCE(?3, visibility),
              private = COALESCE(?3, visibility) <> 'public' WHERE key = ?4`,
@@ -761,13 +815,7 @@ export default {
         return new Response(`https://${url.hostname}/${key}\n`, { status: 200 });
       }
 
-      // Random prefix: no collisions between uploads, URLs not enumerable.
-      const id = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
-      const objectKey = `${id}/${filename}`;
-
-      const obj = await env.FILES.put(objectKey, req.body, {
-        httpMetadata: { contentType: uploadContentType(req, filename) },
-      });
+      const obj = await write();
 
       if (owner) {
         const fileVisibility = visibility ?? DEFAULT_VISIBILITY;
@@ -828,6 +876,10 @@ export default {
       const meta = await env.DB.prepare("SELECT user_id, visibility FROM files WHERE key = ?")
         .bind(key)
         .first<{ user_id: string; visibility: Visibility }>();
+      if (!meta && obj.customMetadata?.managed === "true") {
+        await obj.body?.cancel();
+        return new Response("not found", { status: 404 });
+      }
       const visibility = meta?.visibility ?? "public";
       const denied = await deniedAccess(req, env, url, visibility, meta?.user_id);
       if (denied) {
