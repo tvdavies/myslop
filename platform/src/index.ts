@@ -1,3 +1,4 @@
+import { pruneVersions } from "./prune-versions";
 import dashboardHtml from "./dashboard.html";
 import { mailSubscription } from "./private-mail";
 export { PrivateMail } from "./private-mail";
@@ -525,7 +526,7 @@ async function withAppOperationLock(
   }
 }
 
-async function handleDeploy(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
+export async function handleDeploy(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
   return withAppOperationLock(env, app.id, () => handleDeployLocked(req, env, principal, app));
 }
 
@@ -588,7 +589,8 @@ async function handleDeployLocked(req: Request, env: Env, principal: Principal, 
     .bind(app.id, Date.now() - 15 * 60_000).run();
   const count = await env.CONTROL_DB.prepare("SELECT COUNT(*) count FROM deployments WHERE app_id=? AND status!='failed'")
     .bind(app.id).first<{ count: number }>();
-  if (Number(count?.count || 0) >= 100) return json({ error: "deployment quota reached (100 successful or pending versions)" }, 429);
+  const quotaError = `deployment quota reached (100 successful or pending versions). Preview cleanup with myslop-apps prune-versions ${app.slug} --dry-run`;
+  if (Number(count?.count || 0) >= 100) return json({ error: quotaError }, 429);
 
   let totalBytes = 0;
   const decoded: { path: string; type: string; bytes: Uint8Array }[] = [];
@@ -613,7 +615,7 @@ async function handleDeployLocked(req: Request, env: Env, principal: Principal, 
     ).bind(deploymentId, app.id, JSON.stringify(manifest), principal.user.id, now, app.id).run();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return json({ error: message.includes("quota") ? "deployment quota reached" : "could not reserve deployment" }, message.includes("quota") ? 429 : 409);
+    return json({ error: message.includes("quota") ? quotaError : "could not reserve deployment" }, message.includes("quota") ? 429 : 409);
   }
   const reserved = await env.CONTROL_DB.prepare("SELECT * FROM deployments WHERE id=?")
     .bind(deploymentId).first<DeploymentRow>();
@@ -707,7 +709,7 @@ async function rebindDeploymentSecrets(env: Env, app: AppRow, deployment: Deploy
   });
 }
 
-async function handleRollback(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
+export async function handleRollback(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
   return withAppOperationLock(env, app.id, () => handleRollbackLocked(req, env, principal, app));
 }
 
@@ -721,7 +723,7 @@ async function handleRollbackLocked(req: Request, env: Env, principal: Principal
   const deployment = await env.CONTROL_DB.prepare(
     "SELECT * FROM deployments WHERE app_id=? AND version=?",
   ).bind(app.id, version).first<DeploymentRow>();
-  if (!deployment || deployment.status !== "active") return json({ error: "deployment not found" }, 404);
+  if (!deployment || deployment.status !== "active") return json({ error: `deployment v${version} not found or unavailable` }, 404);
   const manifest = parseResolvedManifest(JSON.parse(deployment.manifest_json));
   if (manifest.capabilities.database && !app.d1_id) return json({ error: "this version's database has been deleted" }, 409);
   if (manifest.capabilities.files && !app.r2_bucket) return json({ error: "this version's file storage has been deleted" }, 409);
@@ -783,6 +785,29 @@ async function activeManifest(env: Env, app: AppRow): Promise<ResolvedManifest |
     "SELECT manifest_json FROM deployments WHERE app_id=? AND version=? AND status='active'",
   ).bind(app.id, app.active_version).first<{ manifest_json: string }>();
   return deployment ? parseResolvedManifest(JSON.parse(deployment.manifest_json)) : null;
+}
+
+export async function handlePruneVersions(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
+  const body = await req.json().catch(() => null) as { keep?: number; dryRun?: boolean; confirm?: string } | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "invalid body" }, 400);
+  const { keep = 10, dryRun = false } = body;
+  if (!Number.isSafeInteger(keep) || keep < 1 || typeof dryRun !== "boolean") {
+    return json({ error: "keep must be a positive whole number and dryRun must be boolean" }, 400);
+  }
+  return withAppOperationLock(env, app.id, async () => {
+    const current = await getAppById(env, app.id);
+    if (!current) return json({ error: "app not found" }, 404);
+    if (!(await canDestroy(env, current, principal))) return json({ error: "app owner required" }, 403);
+    if ((!dryRun || body.confirm !== undefined) && body.confirm !== current.slug) {
+      return json({ error: `confirm pruning with the app slug ${current.slug}` }, 400);
+    }
+    const result = await pruneVersions(env, current, keep, dryRun);
+    if (!dryRun) await audit(env, {
+      actorId: principal.user.id, teamId: current.team_id, appId: current.id,
+      action: "app.versions.pruned", detail: { deleted: result.deleted, retained: result.retained },
+    });
+    return json(result);
+  });
 }
 
 async function handlePruneApp(req: Request, env: Env, principal: Principal, app: AppRow): Promise<Response> {
@@ -1671,6 +1696,7 @@ async function handleApi(req: Request, env: Env, url: URL, ctx: ExecutionContext
     return handleDeleteDomain(env, principal, app, decodeURIComponent(tail.slice("domains/".length)));
   }
   if (!tail && req.method === "DELETE") return handleDestroyApp(req, env, principal, app);
+  if (tail === "deployments/prune" && req.method === "POST") return handlePruneVersions(req, env, principal, app);
   if (tail === "prune" && req.method === "POST") return handlePruneApp(req, env, principal, app);
   if (tail === "deployments" && req.method === "POST") {
     if (!permissions.modifyRuntime) return json({ error: "editor access required" }, 403);

@@ -61,6 +61,7 @@ function usage(): never {
   db <slug> "<sql>"
   secret <slug> <BINDING_NAME>
   rollback <slug> <version>
+  prune-versions <slug> [--keep 10] (--dry-run | --confirm <slug>)
   prune <slug> --confirm <slug>
   destroy <slug> --confirm <slug>
 
@@ -140,6 +141,32 @@ if (command === "apps") {
     body: JSON.stringify({ version: Number(rawVersion) }),
   });
   console.log(`Rolled back to v${result.version}\n${result.url}`);
+} else if (command === "prune-versions") {
+  const slug = args[0];
+  const dryRun = args.includes("--dry-run");
+  const confirm = option(args, "--confirm");
+  if (!slug || (!dryRun && confirm !== slug)) fail("use prune-versions <slug> --dry-run or --confirm <slug>");
+  const keep = args.includes("--keep") ? Number(option(args, "--keep")) : 10;
+  if (!Number.isSafeInteger(keep) || keep < 1) fail("--keep must be a positive whole number");
+  const app = await findApp(slug);
+  const versions = (items: number[]) => items.map((n) => `v${n}`).join(", ") || "none";
+  const failures = new Map<number, string>();
+  while (true) {
+    const result = await api<{
+      deleted: number[]; retained: number[]; failed: { version: number; error: string }[]; remaining: number;
+    }>(`/api/apps/${app.id}/deployments/prune`, {
+      method: "POST",
+      body: JSON.stringify({ keep, dryRun, confirm }),
+    });
+    console.log(`${dryRun ? "Would delete" : "Deleted"}: ${versions(result.deleted)}`);
+    for (const { version, error } of result.failed) failures.set(version, error);
+    if (!dryRun && result.remaining > 0 && result.deleted.length) continue;
+    console.log(`Retained: ${versions(result.retained)}`);
+    for (const [version, error] of failures) console.error(`Failed v${version}: ${error}`);
+    if (result.remaining) fail(`${result.remaining} versions still to delete. Run again to retry.`);
+    if (failures.size) process.exit(1);
+    break;
+  }
 } else if (command === "prune") {
   const slug = args[0];
   if (!slug || option(args, "--confirm") !== slug) fail(`repeat the slug: prune ${slug || "<slug>"} --confirm ${slug || "<slug>"}`);
